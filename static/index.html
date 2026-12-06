@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Options &amp; Market Dip Screener</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="masthead-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <h1>Options Screener</h1>
+        </div>
+        <nav class="tabs" role="tablist" aria-label="Screener strategy">
+          <button class="tab active" data-strategy="ic" type="button" role="tab">Iron Condor</button>
+          <button class="tab" data-strategy="csp" type="button" role="tab">Cash Secured Put</button>
+          <button class="tab" data-strategy="dip" type="button" role="tab">Market Dip</button>
+        </nav>
+      </div>
+      <div class="masthead-right">
+        <span id="cachePill" class="status-chip">Cache: --</span>
+        <button id="clearCacheBtn" class="btn btn-quiet btn-sm" type="button">Clear cache</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel control-panel" aria-label="Screener parameters">
+      <div class="panel-bar">
+        <h2>Parameters</h2>
+        <button id="toggleInputsBtn" class="btn btn-quiet btn-sm" type="button">Collapse</button>
+      </div>
+
+      <form id="screenerForm" class="inputs-grid">
+        <label class="field field-wide">
+          <span>Tickers</span>
+          <input id="symbolsInput" type="text" value="TSLA,AMZN,GOOGL,AAPL,MSFT,WMT" placeholder="AAPL, MSFT, TSLA" required />
+        </label>
+        <label class="field">
+          <span>OTM distance (%)</span>
+          <input id="distancesInput" type="text" value="3,5,8,10,15,20" placeholder="3, 5, 10" required />
+        </label>
+        <label class="field" id="wingWidthsField">
+          <span>Wing widths ($)</span>
+          <input id="wingWidthsInput" type="text" value="2.5, 5.0, 10.0" placeholder="2.5, 5.0" />
+        </label>
+        <div class="field-pair">
+          <label class="field">
+            <span>Min DTE</span>
+            <input id="minDteInput" type="number" min="0" max="365" value="15" required />
+          </label>
+          <label class="field">
+            <span>Max DTE</span>
+            <input id="maxDteInput" type="number" min="0" max="365" value="45" required />
+          </label>
+        </div>
+        <label class="check-field">
+          <input id="monthlyOnlyInput" type="checkbox" />
+          <span>Standard monthly expiries only</span>
+        </label>
+        <div class="action-cell">
+          <button id="runBtn" class="btn btn-primary" type="submit">Run screener</button>
+        </div>
+      </form>
+
+      <form id="dipForm" class="inputs-grid hidden">
+        <label class="field">
+          <span>Minimum drop (%)</span>
+          <input id="dipPctInput" type="number" min="0.1" max="100" step="0.1" value="5" required />
+        </label>
+        <label class="field">
+          <span>Lookback (trading days)</span>
+          <input id="dipDaysInput" type="number" min="1" max="250" step="1" value="5" required />
+        </label>
+        <label class="field field-wide">
+          <span>Universe</span>
+          <select id="dipScopeInput">
+            <option value="all">S&amp;P 500 + Major Indices &amp; ETFs</option>
+            <option value="indices">Major Indices &amp; ETFs only</option>
+            <option value="sp500">S&amp;P 500 only</option>
+          </select>
+        </label>
+        <div class="field">
+          <span>Local price database</span>
+          <div id="dipDbStatus" class="status-chip status-chip-block">DB: 0 symbols</div>
+        </div>
+        <div class="action-cell">
+          <button id="refreshDipBtn" class="btn btn-secondary btn-full" type="button">Refresh market data</button>
+        </div>
+        <div class="action-cell">
+          <button id="runDipBtn" class="btn btn-primary" type="submit">Find dips</button>
+        </div>
+      </form>
+
+      <div id="progressWrap" class="progress-wrap hidden" role="status" aria-live="polite">
+        <div class="progress-track">
+          <div id="progressBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <span id="progressText" class="progress-text">Starting...</span>
+      </div>
+    </section>
+
+    <section class="panel results-panel" aria-label="Screener results">
+      <div class="results-header">
+        <div class="results-title-group">
+          <h2>Results</h2>
+          <span id="rowCountBadge" class="count-tag">0 rows</span>
+          <span id="metaLine" class="meta-line">No scan run yet.</span>
+        </div>
+        <div class="toolbar">
+          <label class="check-inline">
+            <input id="showMoreToggle" type="checkbox" />
+            <span>Show all columns</span>
+          </label>
+          <button id="resetFiltersBtn" class="btn btn-quiet btn-sm" type="button">Reset filters</button>
+          <a id="exportCsvBtn" class="btn btn-secondary btn-sm" href="/api/export/ic.csv" download>Export CSV</a>
+        </div>
+      </div>
+
+      <div id="filtersPanel" class="filters-bar">
+        <div class="filter-row" id="stockFilterGroup">
+          <span class="filter-label">Stocks</span>
+          <div id="stockPills" class="pill-list"></div>
+        </div>
+        <div class="filter-row" id="dteFilterGroup">
+          <span class="filter-label">DTE</span>
+          <div id="dtePills" class="pill-list"></div>
+        </div>
+        <div class="filter-row hidden" id="typeFilterGroup">
+          <span class="filter-label">Type</span>
+          <div id="typePills" class="pill-list"></div>
+        </div>
+        <div class="filter-row hidden" id="sectorFilterGroup">
+          <span class="filter-label">Sector</span>
+          <div id="sectorPills" class="pill-list"></div>
+        </div>
+        <div class="filter-row hidden" id="capFilterGroup">
+          <span class="filter-label">Cap tier</span>
+          <div id="capPills" class="pill-list"></div>
+        </div>
+        <div class="filter-row filter-toggles" id="inlineTogglesGroup">
+          <label class="check-inline">
+            <input id="filterMonthlyOnly" type="checkbox" />
+            <span>Major monthly expirations only</span>
+          </label>
+          <label class="check-inline" id="smartFilterWrap">
+            <input id="smartFilterToggle" type="checkbox" />
+            <span title="Max Risk/Premium < 20, 0.2 <= Premium/Wing Ratio <= 0.4, % Distance > 5%">Smart filter</span>
+          </label>
+        </div>
+        <div id="rangeFilters" class="range-grid"></div>
+      </div>
+
+      <div class="table-container">
+        <table id="resultsTable">
+          <thead id="tableHead"></thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+        <div id="emptyState" class="empty-state">No results yet. Set your parameters above and run the screener.</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
