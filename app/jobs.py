@@ -180,7 +180,8 @@ class JobManager:
             universe = get_dip_universe(self._store, scope=scope)
             symbols = [u.symbol for u in universe]
             meta = self._market_data.refresh_daily_closes(symbols, on_progress=on_progress)
-            fetch_market_caps(self._store, symbols)
+            on_progress(max(1, meta.get("batches", 1)), max(1, meta.get("batches", 1)), "Refreshing market cap data...")
+            fetch_market_caps(self._store, symbols, force_refresh=True)
             summary = self._store.daily_close_summary()
             with self._lock:
                 j = self._jobs.get(job_id)

@@ -174,13 +174,14 @@ def fetch_market_caps(
     Primary source: 1-request Nasdaq screener JSON.
     Fallback for unmatched equities: yfinance fast_info['market_cap'].
     """
-    cached: dict[str, Optional[float]] = {} if force_refresh else (store.get_cached(MARKETCAP_CACHE_KEY) or {})
+    prev_cached: dict[str, Optional[float]] = store.get_cached(MARKETCAP_CACHE_KEY) or {}
+    cached: dict[str, Optional[float]] = {} if force_refresh else prev_cached
     missing = [s for s in symbols if s not in cached and not s.startswith("^")]
 
     if not missing and cached:
         return {s: cached.get(s) for s in symbols}
 
-    updated = dict(cached)
+    updated = dict(prev_cached if force_refresh else cached)
     nasdaq_map: dict[str, float] = {}
     try:
         resp = requests.get(
@@ -217,7 +218,8 @@ def fetch_market_caps(
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             for sym, cap_b in pool.map(_yf_cap, still_missing):
-                updated[sym] = cap_b
+                if cap_b is not None or sym not in updated:
+                    updated[sym] = cap_b
 
     for sym in symbols:
         if sym.startswith("^") and sym not in updated:

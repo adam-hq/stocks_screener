@@ -306,3 +306,42 @@ def test_market_cap_nasdaq_and_fallback(tmp_path):
         assert caps["^GSPC"] is None
     finally:
         store.close()
+
+
+def test_dip_results_backfill_and_screen_fetches_marketcaps(tmp_path):
+    app = create_app(db_path=tmp_path / "dip_cap.db")
+    try:
+        store = app.state.store
+        store.upsert_daily_closes(
+            {"AAPL": (["2026-12-01", "2026-12-02", "2026-12-03"], [100.0, 98.0, 90.0])}
+        )
+        # Simulate legacy saved dip rows without Market Cap ($B)
+        store.save_results(
+            "dip",
+            [{"Symbol": "AAPL", "Name": "Apple Inc.", "Type": "S&P 500", "Sector": "IT", "% Change": -10.0}],
+            {"row_count": 1},
+        )
+        store.set_cached(MARKETCAP_CACHE_KEY, {"AAPL": 3450.25}, 3600)
+
+        results_ep = [r for r in app.routes if getattr(r, "path", None) == "/api/results/{strategy}"][0].endpoint
+        res = results_ep("dip")
+        assert res["rows"][0]["Market Cap ($B)"] == pytest.approx(3450.25)
+
+        export_ep = [r for r in app.routes if getattr(r, "path", None) == "/api/export/{strategy}.csv"][0].endpoint
+        assert callable(export_ep)
+
+        # Clear market cap cache and verify /api/screen/dip populates it
+        store.clear_cache()
+        fake_resp = SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"data": {"rows": [{"symbol": "AAPL", "marketCap": "3450250000000"}]}},
+        )
+        screen_ep = [r for r in app.routes if getattr(r, "path", None) == "/api/screen/dip"][0].endpoint
+        from app.main import DipScreenRequest
+        with patch("app.universe.requests.get", return_value=fake_resp), \
+             patch("app.universe.yf.Ticker", return_value=SimpleNamespace(fast_info={})):
+            out = screen_ep(DipScreenRequest(drop_pct=5.0, lookback_days=2, scope="sp500"))
+        assert any(r["Symbol"] == "AAPL" and r["Market Cap ($B)"] == pytest.approx(3450.25) for r in out["rows"])
+    finally:
+        app.state.jobs.shutdown()
+        app.state.store.close()

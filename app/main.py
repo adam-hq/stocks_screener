@@ -18,7 +18,7 @@ from app.cache import ScreenerStore
 from app.engine import CSP_COLUMNS, DIP_COLUMNS, IC_COLUMNS, run_dip_screen
 from app.jobs import JobManager
 from app.market_data import MarketDataService
-from app.universe import UniverseScope, get_dip_universe
+from app.universe import MARKETCAP_CACHE_KEY, UniverseScope, fetch_market_caps, get_dip_universe
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -146,6 +146,28 @@ def create_app(db_path: Path | str = DEFAULT_DB_PATH) -> FastAPI:
             raise HTTPException(status_code=404, detail="Job not found")
         return job
 
+    def _enrich_dip_marketcaps(rows: list[dict]) -> list[dict]:
+        if not rows:
+            return rows
+        needs_cap = any(
+            "Market Cap ($B)" not in r or r.get("Market Cap ($B)") is None
+            for r in rows
+        )
+        if not needs_cap:
+            return rows
+        market_caps = store.get_cached(MARKETCAP_CACHE_KEY)
+        if market_caps is None:
+            syms = [r["Symbol"] for r in rows if r.get("Symbol")]
+            market_caps = fetch_market_caps(store, syms)
+        enriched = []
+        for r in rows:
+            if "Market Cap ($B)" not in r or (
+                r.get("Market Cap ($B)") is None and market_caps.get(r.get("Symbol")) is not None
+            ):
+                r = {**r, "Market Cap ($B)": market_caps.get(r.get("Symbol"))}
+            enriched.append(r)
+        return enriched
+
     @app.get("/api/results/{strategy}")
     def get_results(strategy: Literal["ic", "csp", "dip"]):
         col_map = {"ic": IC_COLUMNS, "csp": CSP_COLUMNS, "dip": DIP_COLUMNS}
@@ -166,8 +188,10 @@ def create_app(db_path: Path | str = DEFAULT_DB_PATH) -> FastAPI:
                     "db_size_bytes": stats.db_size_bytes,
                 },
             }
+        rows = _enrich_dip_marketcaps(saved["rows"]) if strategy == "dip" else saved["rows"]
         return {
             **saved,
+            "rows": rows,
             "columns": columns,
             "dip_summary": dip_summary,
             "cache": {
@@ -182,6 +206,8 @@ def create_app(db_path: Path | str = DEFAULT_DB_PATH) -> FastAPI:
         columns = col_map[strategy]
         saved = store.load_results(strategy)
         rows = saved["rows"] if saved else []
+        if strategy == "dip":
+            rows = _enrich_dip_marketcaps(rows)
 
         buf = io.StringIO()
         writer = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore")
@@ -209,6 +235,7 @@ def create_app(db_path: Path | str = DEFAULT_DB_PATH) -> FastAPI:
     @app.post("/api/screen/dip")
     def screen_dip(req: DipScreenRequest):
         universe = get_dip_universe(store, scope=req.scope)
+        fetch_market_caps(store, [u.symbol for u in universe])
         output = run_dip_screen(
             store=store,
             universe_items=universe,
